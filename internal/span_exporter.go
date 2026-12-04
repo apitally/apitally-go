@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace"
@@ -153,7 +155,48 @@ func (e *spanExporter) process(span sdktrace.ReadOnlySpan) (ok bool) {
 		}
 		c.attributes = append(c.attributes, bodies...)
 	}
+	// Official otlptrace encodes invalid UTF-8 string values as bytes, which
+	// would change the type of attributes like url.path. Replace invalid
+	// sequences here so exported strings stay strings.
+	c.attributes = replaceInvalidUTF8InAttributes(c.attributes)
 	return true
+}
+
+func replaceInvalidUTF8InAttributes(attrs []attribute.KeyValue) []attribute.KeyValue {
+	out := attrs
+	for i, kv := range attrs {
+		switch kv.Value.Type() {
+		case attribute.STRING:
+			s := kv.Value.AsString()
+			if utf8.ValidString(s) {
+				continue
+			}
+			if &out[0] == &attrs[0] {
+				out = slices.Clone(attrs)
+			}
+			out[i].Value = attribute.StringValue(strings.ToValidUTF8(s, "\uFFFD"))
+		case attribute.STRINGSLICE:
+			values := kv.Value.AsStringSlice()
+			var replaced []string
+			for j, s := range values {
+				if utf8.ValidString(s) {
+					continue
+				}
+				if replaced == nil {
+					replaced = slices.Clone(values)
+				}
+				replaced[j] = strings.ToValidUTF8(s, "\uFFFD")
+			}
+			if replaced == nil {
+				continue
+			}
+			if &out[0] == &attrs[0] {
+				out = slices.Clone(attrs)
+			}
+			out[i].Value = attribute.StringSliceValue(replaced)
+		}
+	}
+	return out
 }
 
 type spoolTraceClient struct {
