@@ -49,6 +49,22 @@ func (s *exportSpan) Resource() *resource.Resource     { return s.resource }
 func (s *exportSpan) SpanKind() trace.SpanKind         { return s.kind }
 func (s *exportSpan) EndTime() time.Time               { return s.endTime }
 
+func (s *exportSpan) Events() []sdktrace.Event {
+	events := slices.Clone(s.ReadOnlySpan.Events())
+	for i := range events {
+		events[i].Attributes = replaceInvalidUTF8InAttributes(events[i].Attributes)
+	}
+	return events
+}
+
+func (s *exportSpan) Links() []sdktrace.Link {
+	links := slices.Clone(s.ReadOnlySpan.Links())
+	for i := range links {
+		links[i].Attributes = replaceInvalidUTF8InAttributes(links[i].Attributes)
+	}
+	return links
+}
+
 // newRequestExportSpan copies an ended request member for export. A reused
 // SERVER span's copy carries Apitally's attributes and ends no earlier than
 // transport observation. Other SERVER spans in the request come from stacked

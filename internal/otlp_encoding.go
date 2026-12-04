@@ -166,23 +166,38 @@ func encodeArray[T any](items []T, toValue func(T) attribute.Value) *commonpb.An
 }
 
 // replaceInvalidUTF8InAttributes copies attrs and replaces invalid UTF-8 in
-// string values. The official otlptrace exporter encodes those values as
-// bytes, which would change the type of attributes such as url.path.
+// string values, including nested maps and slices. The official otlptrace
+// exporter encodes those values as bytes, which would change the type of
+// attributes such as url.path.
 func replaceInvalidUTF8InAttributes(attrs []attribute.KeyValue) []attribute.KeyValue {
 	out := slices.Clone(attrs)
 	for i, kv := range out {
-		switch kv.Value.Type() {
-		case attribute.STRING:
-			out[i].Value = attribute.StringValue(strings.ToValidUTF8(kv.Value.AsString(), "\uFFFD"))
-		case attribute.STRINGSLICE:
-			ss := slices.Clone(kv.Value.AsStringSlice())
-			for j, s := range ss {
-				ss[j] = strings.ToValidUTF8(s, "\uFFFD")
-			}
-			out[i].Value = attribute.StringSliceValue(ss)
-		}
+		out[i].Value = replaceInvalidUTF8Value(kv.Value)
 	}
 	return out
+}
+
+func replaceInvalidUTF8Value(v attribute.Value) attribute.Value {
+	switch v.Type() {
+	case attribute.STRING:
+		return attribute.StringValue(strings.ToValidUTF8(v.AsString(), "\uFFFD"))
+	case attribute.STRINGSLICE:
+		ss := slices.Clone(v.AsStringSlice())
+		for i, s := range ss {
+			ss[i] = strings.ToValidUTF8(s, "\uFFFD")
+		}
+		return attribute.StringSliceValue(ss)
+	case attribute.MAP:
+		return attribute.MapValue(replaceInvalidUTF8InAttributes(v.AsMap())...)
+	case attribute.SLICE:
+		items := v.AsSlice()
+		out := make([]attribute.Value, len(items))
+		for i, item := range items {
+			out[i] = replaceInvalidUTF8Value(item)
+		}
+		return attribute.SliceValue(out...)
+	}
+	return v
 }
 
 // replaceInvalidUTF8 replaces invalid UTF-8 in every string field of m and
