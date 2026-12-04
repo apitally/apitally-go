@@ -165,6 +165,26 @@ func encodeArray[T any](items []T, toValue func(T) attribute.Value) *commonpb.An
 	return &commonpb.AnyValue_ArrayValue{ArrayValue: &commonpb.ArrayValue{Values: values}}
 }
 
+// replaceInvalidUTF8InAttributes copies attrs and replaces invalid UTF-8 in
+// string values. The official otlptrace exporter encodes those values as
+// bytes, which would change the type of attributes such as url.path.
+func replaceInvalidUTF8InAttributes(attrs []attribute.KeyValue) []attribute.KeyValue {
+	out := slices.Clone(attrs)
+	for i, kv := range out {
+		switch kv.Value.Type() {
+		case attribute.STRING:
+			out[i].Value = attribute.StringValue(strings.ToValidUTF8(kv.Value.AsString(), "\uFFFD"))
+		case attribute.STRINGSLICE:
+			ss := slices.Clone(kv.Value.AsStringSlice())
+			for j, s := range ss {
+				ss[j] = strings.ToValidUTF8(s, "\uFFFD")
+			}
+			out[i].Value = attribute.StringSliceValue(ss)
+		}
+	}
+	return out
+}
+
 // replaceInvalidUTF8 replaces invalid UTF-8 in every string field of m and
 // its nested messages, which OTLP requires to be valid UTF-8. It writes only
 // changed fields, because other goroutines encode the shared resource
