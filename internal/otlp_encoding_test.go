@@ -3,6 +3,7 @@ package internal
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"testing"
 
@@ -18,6 +19,7 @@ func TestInvalidUTF8IsReplacedInExportedTelemetry(t *testing.T) {
 	registerForTest(t, server, nil)
 	appURL := startTestApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		CaptureError(r.Context(), errors.New("bad \xff err"))
+		slog.InfoContext(r.Context(), "bad \xff log")
 		SetRequestAttributes(r.Context(),
 			attribute.KeyValue{Key: "meta", Value: attribute.MapValue(attribute.String("note", "x\xff"))},
 			attribute.KeyValue{Key: "tags", Value: attribute.SliceValue(attribute.StringValue("y\xff"))},
@@ -35,4 +37,7 @@ func TestInvalidUTF8IsReplacedInExportedTelemetry(t *testing.T) {
 	assert.Equal(t, []any{"y\uFFFD"}, attrs["tags"])
 	require.Len(t, span.Events, 1)
 	assert.Equal(t, "bad \uFFFD err", testutils.Attributes(span.Events[0].Attributes)["exception.message"])
+	logRecords := server.ApplicationLogRecords(t)
+	require.Len(t, logRecords, 1)
+	assert.Equal(t, "bad \uFFFD log", logRecords[0].Body.GetStringValue())
 }
