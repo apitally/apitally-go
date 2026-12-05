@@ -49,6 +49,14 @@ func (s *exportSpan) Resource() *resource.Resource     { return s.resource }
 func (s *exportSpan) SpanKind() trace.SpanKind         { return s.kind }
 func (s *exportSpan) EndTime() time.Time               { return s.endTime }
 
+func (s *exportSpan) Events() []sdktrace.Event {
+	events := slices.Clone(s.ReadOnlySpan.Events())
+	for i := range events {
+		events[i].Attributes = replaceInvalidUTF8InAttributes(events[i].Attributes)
+	}
+	return events
+}
+
 // newRequestExportSpan copies an ended request member for export. A reused
 // SERVER span's copy carries Apitally's attributes and ends no earlier than
 // transport observation. Other SERVER spans in the request come from stacked
@@ -131,8 +139,9 @@ func (e *spanExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnl
 
 func (e *spanExporter) Shutdown(context.Context) error { return nil }
 
-// process redacts an export copy. It returns false when redaction fails, so
-// the span never leaves the process unredacted.
+// process redacts an export copy and replaces invalid UTF-8 in string
+// attributes before the official exporter encodes them. It returns false
+// when redaction fails, so the span never leaves the process unredacted.
 func (e *spanExporter) process(span sdktrace.ReadOnlySpan) (ok bool) {
 	defer recoverAndLogPanic("span redaction")
 	// Request release passes only export copies to the batch processor.
@@ -153,6 +162,7 @@ func (e *spanExporter) process(span sdktrace.ReadOnlySpan) (ok bool) {
 		}
 		c.attributes = append(c.attributes, bodies...)
 	}
+	c.attributes = replaceInvalidUTF8InAttributes(c.attributes)
 	return true
 }
 
